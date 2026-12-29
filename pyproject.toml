@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "asoc"
+version = "0.1.0"
+description = "Alternating state-operator compression (ASOC) and thermal-weighted L2BP for quench dynamics in two dimensions"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=2.0",
+    "scipy>=1.10",
+    "torch>=2.0",
+    "opt_einsum>=3.3",
+    "quimb @ git+https://github.com/jcmgray/quimb@b3bf45a5",
+    "cotengra>=0.7,<0.8",
+    "autoray",
+    "pytest",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

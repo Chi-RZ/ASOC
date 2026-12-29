@@ -1,0 +1,10 @@
+# Plotting only (bash figures/make_figures.sh). The paper's PDFs were rendered with either of
+#   python 3.9.6  (macOS CommandLineTools)  numpy 2.0.2  scipy 1.13.1  matplotlib 3.9.2
+#   python 3.11.15 (uv venv)                numpy 2.3.5  scipy 1.13.1  matplotlib 3.10.8
+# and the figures render the same under both versions, so one interpreter suffices.
+numpy>=2.0
+scipy>=1.13
+matplotlib>=3.9.2,<3.11
+# Fonts: Times New Roman (macOS ships /System/Library/Fonts/Supplemental/Times New Roman.ttf) and
+# STIXGeneral (bundled with matplotlib). Without Times New Roman matplotlib falls back to Nimbus Roman,
+# STIX or DejaVu Serif and the figures differ in glyph shapes and metrics.
