@@ -20,6 +20,9 @@ the vertical and horizontal bonds. 0 and 1 mark the bonds whose lower (or left) 
 has an even or odd coordinate. Each gate exp(-i phi (XX + YY)/2) is a line from its
 first to its second site in snake order. Gates share an MPO as long as at most ``cap``
 lines cross any MPS bond. Every folded leg is in the real Pauli basis.
+
+``xy_network_u1`` builds the same network for ``asoc.u1``, with the folded legs in the
+basis |a><b|, where every tensor is block sparse under the charge n_ket - n_bra.
 """
 from __future__ import annotations
 
@@ -30,9 +33,10 @@ import numpy as np
 import torch
 
 from ..network import I2, Z, pauli_basis
+from ..u1.blocks import BlockMPO, BlockMPS
 
 __all__ = ["DIAMOND_97", "diamond", "bond_groups", "diagonal_snake", "magnon_mode",
-           "step_layers", "xy_network", "xy_reference"]
+           "step_layers", "xy_network", "xy_network_u1", "xy_reference"]
 
 DIAMOND_97 = dict(umin=6, umax=18, vmax=7)      # the 97-qubit lattice of the paper
 DT = 0.04 * math.pi                             # J dt of the evolution
@@ -166,12 +170,14 @@ def step_layers(sites, order, dt, cap=1):
     return _pack(layers, pos, cap)
 
 
-def _layer_mpo(gates, order):
-    """Return one gate list as folded MPO site tensors W[j] (l, o, i, r)."""
+def _layer_mpo(gates, order, line=_gate_line):
+    """Return one gate list as folded MPO site tensors W[j] (l, o, i, r).
+
+    ``line`` gives the two halves of a gate, in the basis of the folded legs."""
     pos = {s: k for k, s in enumerate(order)}
     W = [np.eye(4).reshape(1, 4, 4, 1) for _ in order]
     for a, b, phi in gates:
-        A, B = _gate_line(phi)
+        A, B = line(phi)
         p, q = sorted((pos[a], pos[b]))         # the gate is symmetric in its two sites
         r = len(A)
         for j in range(p, q + 1):
@@ -188,13 +194,27 @@ def _sum_of_products(left, right):
     The bond legs come first and last."""
     N, out = len(left), []
     for j, (a, b) in enumerate(zip(left, right)):
-        w = np.zeros((2, *np.shape(a), 2))
+        w = np.zeros((2, *np.shape(a), 2), dtype=np.result_type(a, b))
         w[0, ..., 0], w[1, ..., 1] = a, b
         if j == 0:
             w = w.sum(0, keepdims=True)
         if j == N - 1:
             w = w.sum(-1, keepdims=True)
         out.append(w)
+    return out
+
+
+def _sum_f_z(f, one, z):
+    """Return sum_j f_j Z_j as site tensors of bond 2, for the vectors ``one`` and ``z`` of 1 and Z.
+
+    The bond state is 0 before and 1 after the site that carries Z."""
+    out = []
+    for fj in f:
+        w = np.zeros((2, len(one), 2))
+        w[0, :, 0] = w[1, :, 1] = one
+        w[0, :, 1] = fj * z
+        out.append(w)
+    out[0], out[-1] = out[0][:1], out[-1][..., 1:]
     return out
 
 
@@ -236,17 +256,78 @@ def xy_network(*, umin, umax, vmax, n, cap=1, device="cpu"):
     neel = [(E.conj().T @ (np.diag([0, 1]) if sum(s) % 2 == 0 else np.diag([1, 0])).reshape(4)).real
             for s in order]
     one, z = ((E.T @ P.T.reshape(4)).real for P in (I2, Z))
-    # sum_j f_j Z_j: bond state 0 before, 1 after the site that carries Z
-    top = []
-    for s in order:
-        w = np.zeros((2, 4, 2))
-        w[0, :, 0] = w[1, :, 1] = one
-        w[0, :, 1] = f[s] * z
-        top.append(w)
-    top[0], top[-1] = top[0][:1], top[-1][..., 1:]
+    top = _sum_f_z([f[s] for s in order], one, z)
     B0 = (put([v.reshape(1, 4, 1) for v in neel]), 0.0)
     TK = (put([np.ascontiguousarray(w) for w in top]), 0.0)
     return mpos, B0, TK, order
+
+
+# charge n_ket - n_bra of the 16 states of a gate line in ``_gate_line_u1``
+LINE_CHARGES = [0] * 6 + [1] * 4 + [-1] * 4 + [2, -2]
+
+
+@functools.cache
+def _gate_line_u1(phi):
+    """Return (A, B) as ``_gate_line``, in the basis |a><b| and with lines of definite charge.
+
+    The gate is a sum of four products u_k (x) v_k: two diagonal ones, one that raises the
+    particle number of the first site and one that lowers it. The folded gate has the 16
+    lines (k, m) of ket and bra. Their charge is that of k minus that of m. Lines (k, m)
+    and (m, k) are images of each other under Hermitian conjugation. Those of charge 0 with
+    k != m are combined into two that are their own images."""
+    c, s = math.cos(phi), math.sin(phi)
+    w, sv, vh = np.linalg.svd(np.array([[1.0, c], [c, 1.0]]))
+    rt, up, down = math.sqrt(abs(s)), np.array([[0, 0], [1.0, 0]]), np.array([[0, 1.0], [0, 0]])
+    u = [np.diag(w[:, 0]) * math.sqrt(sv[0]), np.diag(w[:, 1]) * math.sqrt(sv[1]),
+         up * rt, down * rt]
+    v = [np.diag(vh[0]) * math.sqrt(sv[0]), np.diag(vh[1]) * math.sqrt(sv[1]),
+         down * (-1j * s / rt), up * (-1j * s / rt)]
+
+    def fold(x, k, m):
+        return np.kron(x[k], np.conj(x[m]))
+
+    A, B = [], []
+    for x, out, i in ((u, A, 1j), (v, B, -1j)):
+        p, q = fold(x, 0, 1), fold(x, 1, 0)
+        out += [fold(x, 0, 0), fold(x, 1, 1), (p + q) / math.sqrt(2), i * (p - q) / math.sqrt(2),
+                fold(x, 2, 2), fold(x, 3, 3)]
+        plus = [(2, 0), (2, 1), (0, 3), (1, 3)]
+        out += [fold(x, k, m) for k, m in plus] + [fold(x, m, k) for k, m in plus]
+        out += [fold(x, 2, 3), fold(x, 3, 2)]
+    return np.stack(A), np.stack(B)
+
+
+def xy_network_u1(*, umin, umax, vmax, n, device="cpu"):
+    """Return (mpos, B0, TK, order) for ``asoc.u1.sweep_mpos_u1``, whose value is G(t).
+
+    This is the network of ``xy_network`` with ``cap`` = 1, in blocks of the charge."""
+    sites = diamond(umin, umax, vmax)
+    order = diagonal_snake(sites)
+    f, kappa, _ = magnon_mode(sites)
+    N = len(order)
+
+    def step(dt):
+        layers = []
+        for gates in step_layers(sites, order, dt):
+            W = _layer_mpo(gates, order, _gate_line_u1)
+            charges = [[0]] + [LINE_CHARGES if w.shape[3] > 1 else [0] for w in W]
+            layers.append(BlockMPO(W, charges, device))
+        return layers
+
+    # exp(-i a Z) rho exp(i a Z) multiplies |a><b| by a phase, in the order 00, 01, 10, 11
+    angles = [_kick_angles(sites, f, kappa, sign) for sign in (1, -1)]
+    turn = [[np.diag(np.exp(-1j * a[s] * np.array([0, 2, -2, 0]))) for s in order] for a in angles]
+    turn[1][0] = -turn[1][0]
+    kick = BlockMPO(_sum_of_products(*turn), [[0]] + [[0, 0]] * (N - 1) + [[0]], device)
+    mpos = step(DT_PREP) * N_PREP + [kick] + step(DT) * n
+
+    def diagonal(ws):                       # sites (l, 2, r) on |0><0| and |1><1|
+        ws = [torch.as_tensor(np.asarray(w, dtype=float), device=device) for w in ws]
+        return BlockMPS([(1,)] + [(w.shape[2],) for w in ws], [{(0, 1): w} for w in ws]), 0.0
+
+    neel = [np.reshape([0, 1] if sum(s) % 2 == 0 else [1, 0], (1, 2, 1)) for s in order]
+    top = _sum_f_z([f[s] for s in order], np.array([1.0, 1.0]), np.array([1.0, -1.0]))
+    return mpos, diagonal(neel), diagonal(top), order
 
 
 def xy_reference(*, umin, umax, vmax, n):
