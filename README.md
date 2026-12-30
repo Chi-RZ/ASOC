@@ -1,6 +1,6 @@
 # Classical simulation of long-time quench dynamics in two dimensions
 
-Code and figure data for the paper by R. Chi, X.-Y. Ouyang, Y. Yang, L. Lin, and G. K.-L. Chan (2026).
+Code and figure data for the paper by R. Chi, X.-Y. Ouyang, Y. Yang, L. Lin, and G. K.-L. Chan, [arXiv:2612.46167](https://arxiv.org/abs/2612.46167) (2026).
 
 - **`asoc`**: alternating state–operator compression
 - **`thermal_bp`**: thermal-weighted L2BP for PEPO evolution
@@ -84,10 +84,13 @@ Add `--device cuda` for a GPU.
 ## Citation
 
 ```bibtex
-@article{chi2026classical,
-  title  = {Classical simulation of long-time quench dynamics in two dimensions},
-  author = {Chi, Runze and Ouyang, Xiao-Yu and Yang, Yilun and Lin, Lin and Chan, Garnet Kin-Lic},
-  year   = {2026}
+@misc{chi2026classical,
+  title         = {Classical simulation of long-time quench dynamics in two dimensions},
+  author        = {Chi, Runze and Ouyang, Xiao-Yu and Yang, Yilun and Lin, Lin and Chan, Garnet Kin-Lic},
+  year          = {2026},
+  eprint        = {2612.46167},
+  archivePrefix = {arXiv},
+  primaryClass  = {quant-ph}
 }
 ```
 
